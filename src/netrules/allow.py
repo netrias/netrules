@@ -1,7 +1,8 @@
 """One-line exceptions: `# allow[rule-name]: reason`.
 
-The comment goes at the end of the reported line, or alone on the line above it. The
-reason is required, and a comment that no longer allows anything is itself a finding.
+The comment goes on any line of the reported code, or alone on the line above it. For a function
+or class, that means its `def` or `class` lines, not its decorators or body. The reason is
+required, and a comment that no longer allows anything is itself a finding.
 """
 
 import re
@@ -12,7 +13,7 @@ from netrules.rule import RuleName
 from netrules.source import SourceFile
 
 _MARK = "allow["
-_FORM = re.compile(r"#\s*allow\[(?P<rules>[^\]]*)\]\s*(?::\s*(?P<reason>.*))?")
+_FORM = re.compile(r"#\s*allow\[(?P<rules>[^\]]*)\]\s*(?::\s*(?P<reason>.*?))?\s*(?=#\s*allow\[|$)")
 
 
 @dataclass(frozen=True)
@@ -31,13 +32,11 @@ def allows(file: SourceFile) -> Iterator[Allow]:
         return
     alone = {comment.lineno for comment in file.comments if comment.stands_alone}
     for comment in file.comments:
-        form = _FORM.match(comment.text)
-        if form is None:
-            continue
         covered = comment.lineno
         while covered in alone:
             covered += 1
-        names = (name.strip() for name in form["rules"].split(","))
-        rules = frozenset(RuleName(name) for name in names)
-        reason = form["reason"] or ""
-        yield Allow(comment.lineno, comment.col_offset, rules, reason.strip() != "", covered)
+        for form in _FORM.finditer(comment.text):
+            rules = frozenset(RuleName(name.strip()) for name in form["rules"].split(","))
+            has_reason = (form["reason"] or "") != ""
+            column = comment.col_offset + form.start()
+            yield Allow(comment.lineno, column, rules, has_reason, covered)

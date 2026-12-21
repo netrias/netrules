@@ -77,7 +77,7 @@ def test_every_shared_rule_finds_its_bad_examples_and_accepts_its_good_ones() ->
     outcome = _netrules(_ROOT, "test")
 
     # Then every example gives the result its rule promises
-    assert outcome == _Outcome(0, "21 rules tested: 0 problems.\n", "")
+    assert outcome == _Outcome(0, "24 rules tested: 0 problems.\n", "")
 
 
 def test_a_finding_names_the_place_and_the_fix_and_fails_the_check(tmp_path: Path) -> None:
@@ -135,8 +135,10 @@ def test_fail_wins_when_two_blocks_apply_the_same_rule(tmp_path: Path) -> None:
     [
         _CAST.replace("1)\n", "1)  # allow[no-cast]: the library ships no types\n"),
         _CAST.replace("name =", "# allow[no-cast]: the library ships\n# no types\nname ="),
+        _CAST.replace("(str, 1)", "(\n    str, 1\n)  # allow[no-cast]: the library ships no types"),
+        _CAST.replace("1)\n", "1)  # noqa: S1  # allow[no-cast]: the library ships no types\n"),
     ],
-    ids=["same line", "line above"],
+    ids=["same line", "line above", "last line, where a formatter moves it", "after a marker"],
 )
 def test_an_allow_comment_with_a_reason_accepts_the_finding(tmp_path: Path, text: str) -> None:
     # Given a cast with an exception that says why
@@ -147,6 +149,43 @@ def test_an_allow_comment_with_a_reason_accepts_the_finding(tmp_path: Path, text
 
     # Then nothing is reported
     assert outcome == _Outcome(0, "1 files checked: 0 to fix, 0 to review.\n", "")
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ["# allow[no-cast, no-hasattr]: both", "# allow[no-cast]: one  # allow[no-hasattr]: two"],
+)
+def test_an_allow_comment_accepts_only_the_rules_it_names_in_its_own_file(
+    tmp_path: Path, comment: str
+) -> None:
+    # Given a line that breaks three rules in two files, and an exception for two rules in one file
+    config = _NO_CAST.replace('"no-cast"', '"no-cast", "no-hasattr", "no-default-getattr"')
+    line = 'x = cast(int, hasattr(a, "b")), getattr(a, "b", 0)'
+    start = "from typing import cast\n\n"
+    files = {"src/a.py": f"{start}{line}  {comment}\n", "src/b.py": f"{start}{line}\n"}
+    _write(tmp_path, config, files)
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then the third rule still reports the first file, and all three report the second
+    assert [line.split(":")[0] + line.split(" ")[1] for line in _findings(outcome)] == [
+        "src/a.pyno-default-getattr:",
+        "src/b.pyno-cast:",
+        "src/b.pyno-hasattr:",
+        "src/b.pyno-default-getattr:",
+    ]
+
+
+def test_an_allow_comment_with_a_misspelled_rule_says_so(tmp_path: Path) -> None:
+    # Given an exception whose rule does not exist
+    _write(tmp_path, _NO_CAST, {"src/app.py": "name = 1  # allow[no-cats]: typo\n"})
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then the message names the unknown rule
+    assert _findings(outcome) == ["src/app.py:1:11 allow-comment: Unknown rule: no-cats"]
 
 
 def test_an_allow_comment_without_a_reason_allows_nothing(tmp_path: Path) -> None:
@@ -200,11 +239,76 @@ rules = ["one-reader", "no-orphans"]
     checked = _netrules(tmp_path, "check")
 
     # Then the examples hold, and each rule reports its own finding
-    assert tested == _Outcome(0, "23 rules tested: 0 problems.\n", "")
+    assert tested == _Outcome(0, "26 rules tested: 0 problems.\n", "")
     assert _findings(checked) == [
         "src/lost.py:1:1 no-orphans: Delete it.",
         "src/used.py:3:1 one-reader: Call read_description.",
     ]
+
+
+def test_a_project_rule_reads_every_covered_file_but_reports_only_in_its_block(
+    tmp_path: Path,
+) -> None:
+    # Given a project rule for one folder, with an orphan inside and outside it, and a file there
+    # that only code outside the folder imports
+    config = """
+custom-rules = "rules"
+
+[[tool.netrules.apply]]
+in = ["src/inner"]
+rules = ["no-orphans"]
+
+[[tool.netrules.apply]]
+in = ["src"]
+rules = ["no-cast"]
+"""
+    files = {
+        "rules/no_orphans.py": _NO_ORPHANS,
+        "src/main.py": "import used\n",
+        "src/lost_outside.py": "",
+        "src/inner/used.py": "",
+        "src/inner/lost_inside.py": "",
+    }
+    _write(tmp_path, config, files)
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then only the orphan in the rule's own folder is reported
+    assert _findings(outcome) == ["src/inner/lost_inside.py:1:1 no-orphans: Delete it."]
+
+
+def test_files_python_can_read_are_checked_and_hidden_folders_are_not(tmp_path: Path) -> None:
+    # Given a file with a byte-order mark, one in another encoding, and one in a hidden folder
+    _write(tmp_path, _NO_CAST, {"src/.venv/lib.py": _CAST})
+    (tmp_path / "src/mark.py").write_text(_CAST, encoding="utf-8-sig")
+    latin = f"# -*- coding: latin-1 -*-\n# caf\u00e9\n{_CAST}"
+    (tmp_path / "src/latin.py").write_text(latin, encoding="latin-1")
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then the cast is found in both readable files and nowhere else
+    assert _findings(outcome) == [
+        f"src/latin.py:5:8 {_CAST_FINDING}",
+        f"src/mark.py:3:8 {_CAST_FINDING}",
+    ]
+
+
+def test_a_crashing_rule_is_named_and_does_not_look_like_findings(tmp_path: Path) -> None:
+    # Given a custom rule with a bug
+    config = 'custom-rules = "rules"\n' + _NO_CAST.replace("no-cast", "one-reader")
+    rule = _ONE_READER.replace("check=uses(READER)", "check=lambda file: {}[READER]")
+    helper = 'READER = "h5py.File"\n'
+    files = {"rules/one_reader.py": rule, "rules/_names.py": helper, "src/app.py": ""}
+    _write(tmp_path, config, files)
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then the traceback names the rule and the file, and the status is 2
+    assert outcome.err.endswith("KeyError: 'h5py.File'\nwhile one-reader checked src/app.py\n")
+    assert (outcome.status, outcome.out) == (2, "")
 
 
 def test_a_large_project_gets_the_same_findings_from_parallel_workers(tmp_path: Path) -> None:
@@ -230,10 +334,25 @@ rules = ["no-cast", "no-orphans"]
     assert _findings(outcome) == ["src/m000.py:1:1 no-orphans: Delete it.", *casts]
 
 
-def test_a_rule_whose_bad_example_is_not_found_fails_its_test(tmp_path: Path) -> None:
-    # Given a custom rule whose bad example breaks no rule
+@pytest.mark.parametrize(
+    ("before", "after", "problem"),
+    [
+        ("h5py.File('x')", "h5py.is_hdf5('x')", "bad example 1 has 0 findings, not 1"),
+        (
+            "read_description(path)",
+            "import h5py; h5py.File",
+            "good example 1 has 1 findings, not 0",
+        ),
+        ('("read_description(path)\\n",)', "()", "needs at least one bad and one good example"),
+    ],
+)
+def test_a_rule_that_disagrees_with_its_examples_fails_its_test(
+    tmp_path: Path, before: str, after: str, problem: str
+) -> None:
+    # Given a custom rule with one wrong or missing example
     config = 'custom-rules = "rules"\n' + _NO_CAST.replace("no-cast", "one-reader")
-    rule = _ONE_READER.replace("h5py.File('x')", "h5py.is_hdf5('x')")
+    assert before in _ONE_READER
+    rule = _ONE_READER.replace(before, after)
     helper = 'READER = "h5py.File"\n'
     files = {"rules/one_reader.py": rule, "rules/_names.py": helper, "src/app.py": ""}
     _write(tmp_path, config, files)
@@ -241,9 +360,9 @@ def test_a_rule_whose_bad_example_is_not_found_fails_its_test(tmp_path: Path) ->
     # When the rules are tested
     outcome = _netrules(tmp_path, "test")
 
-    # Then the wrong example is named and the status is 1
-    problem = "one-reader: bad example 1 has 0 findings, not 1"
-    assert outcome == _Outcome(1, f"{problem}\n22 rules tested: 1 problems.\n", "")
+    # Then the problem is named and the status is 1
+    expected = f"one-reader: {problem}\n25 rules tested: 1 problems.\n"
+    assert outcome == _Outcome(1, expected, "")
 
 
 @pytest.mark.parametrize(
@@ -258,6 +377,12 @@ def test_a_rule_whose_bad_example_is_not_found_fails_its_test(tmp_path: Path) ->
             'custom-rules = "rules"\n' + _NO_CAST,
             "no block applies these custom rules: one-reader",
         ),
+        (_NO_CAST.replace("src", "../src"), "`in` must stay inside the project: ../src"),
+        (_NO_CAST.replace("src", "docs"), "a block covers no Python files: in docs"),
+        (
+            'custom-rules = "shared"\n' + _NO_CAST,
+            "custom rule has the name of a shared rule: no-cast",
+        ),
         (_NO_CAST.replace('"src"', '"src", "broken.py"'), "broken.py is not valid Python"),
     ],
 )
@@ -266,6 +391,7 @@ def test_a_setup_mistake_stops_the_check_with_its_own_status(
 ) -> None:
     # Given a project whose config or source cannot be used
     files = {"src/app.py": "", "rules/one_reader.py": _ONE_READER, "broken.py": "def\n"}
+    files |= {"docs/notes.md": "", "shared/no_cast.py": ""}
     _write(tmp_path, config, files)
 
     # When the project is checked
@@ -298,6 +424,20 @@ Good:
         source.read()
 """
     assert outcome == _Outcome(0, expected, "")
+
+
+def test_explain_without_a_rule_lists_every_rule(tmp_path: Path) -> None:
+    # Given a project that uses netrules
+    _write(tmp_path, _NO_CAST, {"src/app.py": ""})
+
+    # When explain is run with no rule
+    outcome = _netrules(tmp_path, "explain")
+
+    # Then there is one line for each rule file, with its reason
+    files = (_ROOT / "src/netrules/rules").glob("[!_]*.py")
+    names = [line.partition(": ")[0] for line in outcome.out.splitlines()]
+    assert names == sorted(path.stem.replace("_", "-") for path in files)
+    assert "no-cast: A cast does not check the value at runtime.\n" in outcome.out
 
 
 # allow[no-varargs]: command-line words read best as separate arguments

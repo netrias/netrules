@@ -12,6 +12,7 @@ _SECRET = re.compile(
     r"|(?:access|auth|bearer|lease|refresh)_token)$",
     re.IGNORECASE,
 )
+_LOGGER = re.compile(r"(?:^|_)log(?:ger|ging)?$", re.IGNORECASE)
 # These calls keep the secret readable. Any other call, such as len() or redact(), may not.
 _REVEALING_CALLS = ("format", "repr", "str")
 
@@ -27,8 +28,10 @@ def _is_output(file: SourceFile, call: ast.Call) -> bool:
         return True
     if not isinstance(call.func, ast.Attribute) or call.func.attr not in _LOG_METHODS:
         return False
-    owner = file.name_of(call.func.value) or ""
-    return "log" in owner.rpartition(".")[2].lower()
+    owner = call.func.value
+    if isinstance(owner, ast.Call):
+        return file.name_of(owner.func) in ("logging.getLogger", "structlog.get_logger")
+    return _LOGGER.search((file.name_of(owner) or "").rpartition(".")[2]) is not None
 
 
 def _inputs(call: ast.Call) -> Iterator[ast.expr]:
@@ -39,15 +42,21 @@ def _inputs(call: ast.Call) -> Iterator[ast.expr]:
 def _reveals_secret(file: SourceFile, node: ast.AST) -> bool:
     """Say if the text of a secret-named value would reach the output."""
 
-    if isinstance(node, ast.Name | ast.Attribute):
-        name = node.id if isinstance(node, ast.Name) else node.attr
-        return _SECRET.search(name) is not None
-    if isinstance(node, ast.Compare):
-        return False
-    if isinstance(node, ast.Call):
-        parts = _inputs(node) if _keeps_text(file, node) else iter(())
-    else:
-        parts = ast.iter_child_nodes(node)
+    match node:
+        case (
+            ast.Name(id=name)
+            | ast.Attribute(attr=name)
+            | ast.Subscript(slice=ast.Constant(value=str(name)))
+        ):
+            return _SECRET.search(name) is not None
+        case ast.Compare() | ast.UnaryOp(op=ast.Not()):
+            return False
+        case ast.IfExp():
+            parts = iter((node.body, node.orelse))
+        case ast.Call():
+            parts = _inputs(node) if _keeps_text(file, node) else iter(())
+        case _:
+            parts = ast.iter_child_nodes(node)
     return any(_reveals_secret(file, part) for part in parts)
 
 
@@ -67,6 +76,7 @@ RULE = FileRule(
     good=(
         'logger.info("signing in as %s", user_name)\n',
         'logger.info("password set: %s", password is not None)\n',
+        'logger.info("password %s", "set" if password else "missing")\n',
     ),
     check=_check,
 )

@@ -47,5 +47,8 @@ class RuleBook:
 def _names(folder: Path) -> frozenset[RuleName]:
     """Name every rule file. A file that starts with `_` is a helper, not a rule."""
 
-    files = (path for path in folder.glob("*.py") if not path.name.startswith("_"))
+    files = [path for path in folder.glob("*.py") if not path.name.startswith("_")]
+    for path in files:
+        if not path.stem.isidentifier():
+            raise SetupError(f"{path} must have a name Python can import, such as no_cast.py")
     return frozenset(RuleName(path.stem.replace("_", "-")) for path in files)

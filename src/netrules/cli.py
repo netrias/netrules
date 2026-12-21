@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import traceback
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -35,6 +36,10 @@ def main() -> int:
         return _explain(config, options["rule"])
     except SetupError as error:
         print(f"netrules: {error}", file=sys.stderr)
+        return _UNUSABLE
+    except Exception:
+        # A crash must not look like findings. Rule authors need the traceback.
+        traceback.print_exc()
         return _UNUSABLE
 
 

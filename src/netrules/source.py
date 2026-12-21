@@ -76,13 +76,17 @@ class SourceFile:
 
     @cached_property
     def references(self) -> Mapping[str, list[ast.expr]]:
-        """Every use of a name or dotted name, by its full name. Imports are not uses."""
+        """Every use of a name or dotted name, by its full name. Imports are not uses.
+
+        When the name is called, the use is the whole call.
+        """
 
         found: defaultdict[str, list[ast.expr]] = defaultdict(list)
+        calls = {id(call.func): call for call in self.nodes(ast.Call)}
         for node in self.nodes(ast.Name, ast.Attribute):
             name = self.name_of(node)
             if name is not None:
-                found[name].append(node)
+                found[name].append(calls.get(id(node), node))
         return found
 
     @cached_property

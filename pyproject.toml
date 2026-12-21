@@ -48,9 +48,12 @@ typeCheckingMode = "strict"
 in = ["src", "tests"]
 rules = [
     "call-has-timeout",
+    "dataclass-is-frozen",
     "frozen-mutable-field",
     "no-bare-star",
     "no-cast",
+    "no-clock-or-random",
+    "no-commit-or-rollback",
     "no-default-getattr",
     "no-environ-changes",
     "no-environment-reads",

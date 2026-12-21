@@ -11,10 +11,9 @@ def _check(file: SourceFile) -> Iterable[ast.expr]:
             yield call
         if name == "pytest.mark.skipif" and not _has_text([], call):
             yield call
-    for marked in file.nodes(ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef):
-        for decorator in marked.decorator_list:
-            if file.name_of(decorator) == "pytest.mark.skip":
-                yield decorator
+    for mark in file.references.get("pytest.mark.skip", ()):
+        if not isinstance(mark, ast.Call):
+            yield mark
 
 
 def _has_text(positional: list[ast.expr], call: ast.Call) -> bool:

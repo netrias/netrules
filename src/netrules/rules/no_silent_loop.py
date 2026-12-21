@@ -39,6 +39,8 @@ RULE = FileRule(
     good=(
         "for run in runs:\n    try:\n        save(run)\n"
         "    except StorageError as error:\n        failed.append(error)\n",
+        "for run in runs:\n    try:\n        load(run)\n"
+        "    except NotSavedYet:\n        continue\n",
     ),
     check=_check,
 )

@@ -31,8 +31,8 @@ level = "review"                        # print it, but do not fail
 - Nothing runs unless a block lists it.
 - Blocks only add rules. If two blocks give one rule different levels, `fail` wins.
 - `in` and `except` take directories or files. A directory includes everything below it.
-- A mistake in the config is an error: an unknown rule, a missing path, or a custom rule that no
-  block applies.
+- A mistake in the config is an error: an unknown rule, a missing path, a block that covers no Python
+  files, or a custom rule that no block applies.
 
 Then run, from the project root:
 
@@ -43,17 +43,19 @@ Then run, from the project root:
 | `netrules explain no-cast` | Show one rule's reason, fix, and examples. |
 | `netrules test` | Prove every rule, shared and custom, with its own examples. |
 
-The status is 0 when nothing fails, 1 when something does, and 2 when the setup is wrong.
+The status is 0 when nothing fails, 1 when something does, and 2 when the setup is wrong or a
+rule crashes.
 
 ## Make one exception
 
-Put the comment on the reported line, or alone on the line above it:
+Put the comment on any line of the reported code, or alone on the line above it. For a decorated
+function, put it between the decorator and `def`.
 
 ```python
 client = cast(S3Client, made)  # allow[no-cast]: boto3 builds its methods at runtime
 ```
 
-The reason is required. When the line no longer breaks the rule, netrules asks you to delete the
+The reason is required. One comment can name several rules: `# allow[no-cast, no-sleep]: reason`. When the line no longer breaks the rule, netrules asks you to delete the
 comment.
 
 ## Add a rule
@@ -86,7 +88,8 @@ rule's documentation and its test.
 
 If a rule must compare files, use `ProjectRule`. Its check takes a `Project` holding every covered
 file and yields a `Place(file, node)`. Its examples map file paths to text. `in` decides which
-findings are reported, not which files the rule can read.
+findings are reported, not which files the rule can read. A project rule needs every file parsed
+in one process, so the first one adds about 0.25 seconds to a project of 587 files.
 
 A file whose name starts with `_` is a helper. Import it with `from ._helpers import ...`.
 
@@ -95,6 +98,7 @@ trust.
 
 ## Limits
 
+- Only `.py` files are checked, not `.pyi` files or notebooks.
 - `name_of` follows imports, not assignments. After `c = typing.cast`, it does not know `c`.
 - A relative import keeps its dots, so `uses("app.runs.Run")` does not match `from .runs import Run`.
 
@@ -113,4 +117,4 @@ trust.
 | `rules/` | The shared rules. |
 
 [pyward](https://github.com/EvanOman/pyward) gave us the idea and several of the rules. No code is
-copied from it.
+copied from it. Three rules come from [Architecture Patterns with Python](https://www.cosmicpython.com/).

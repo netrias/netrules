@@ -14,8 +14,21 @@ _WEAK_CALLS = ("bool", "getattr", "hasattr", "len", "typing.cast")
 
 def _check(file: SourceFile) -> Iterable[ast.stmt]:
     for function in file.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
-        if _is_guard(file, function.returns) and not _checks_something(file, function):
+        if not _is_guard(file, function.returns) or _is_stub(function):
+            continue
+        if not _checks_something(file, function):
             yield function
+
+
+def _is_stub(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """An overload or a Protocol method has only `...`, maybe after a docstring."""
+
+    last = function.body[-1]
+    return (
+        isinstance(last, ast.Expr)
+        and isinstance(last.value, ast.Constant)
+        and last.value.value is ...
+    )
 
 
 def _is_guard(file: SourceFile, returns: ast.expr | None) -> bool:
@@ -40,6 +53,8 @@ RULE = FileRule(
     good=(
         "from typing import TypeGuard\n\n\n"
         "def is_run(value: object) -> TypeGuard[Run]:\n    return isinstance(value, Run)\n",
+        "from typing import Protocol, TypeGuard\n\n\nclass Checker(Protocol):\n"
+        "    def is_run(self, value: object) -> TypeGuard[Run]: ...\n",
     ),
     check=_check,
 )

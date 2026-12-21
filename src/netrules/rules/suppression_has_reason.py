@@ -5,9 +5,10 @@ from netrules import Comment, FileRule, SourceFile
 
 _CODES = r"[A-Z]+[0-9]+(?:[,\s]+[A-Z]+[0-9]+)*"
 _SUPPRESSION = re.compile(
-    rf"(?:ruff:\s*)?noqa(?::\s*{_CODES})?"
+    rf"(?:ruff:\s*)?noqa(?:\s*:\s*{_CODES})?"
     rf"|nosec(?:\s+{_CODES})?"
-    r"|(?:type|pyright|ty):\s*ignore(?:\[[^\]]*\])?"
+    r"|(?:type|pyright|ty):\s*ignore(?:\[[^\]]*\])?",
+    re.IGNORECASE,
 )
 _WORD = re.compile(r"\w")
 
@@ -15,7 +16,11 @@ _WORD = re.compile(r"\w")
 def _check(file: SourceFile) -> Iterable[Comment]:
     if _SUPPRESSION.search(file.text) is None:
         return
-    explained = {comment.lineno + 1 for comment in file.comments if comment.stands_alone}
+    explained = {
+        comment.lineno + 1
+        for comment in file.comments
+        if comment.stands_alone and not comment.text.startswith("#!")
+    }
     for comment in file.comments:
         text, count = _SUPPRESSION.subn("", comment.text)
         if count and not _WORD.search(text) and comment.lineno not in explained:

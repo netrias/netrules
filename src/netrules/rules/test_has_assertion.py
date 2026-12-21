@@ -1,5 +1,5 @@
 import ast
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 
 from netrules import FileRule, SourceFile
 
@@ -11,25 +11,47 @@ _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
 def _check(file: SourceFile) -> Iterable[ast.stmt]:
-    functions = [*file.nodes(ast.FunctionDef, ast.AsyncFunctionDef)]
-    if not any(function.name.startswith("test_") for function in functions):
+    tests = [*_tests(file, file.tree.body)]
+    if not tests:
         return
+    functions = [*file.nodes(ast.FunctionDef, ast.AsyncFunctionDef)]
     calls = {id(function): _called_names(file, function) for function in functions}
-    asserting = _asserting_functions(functions, calls)
-    for function in functions:
-        if function.name.startswith("test_") and id(function) not in asserting:
-            yield function
+    asserting = _asserting_functions(file, functions, calls)
+    for test in tests:
+        if id(test) not in asserting:
+            yield test
+
+
+def _tests(file: SourceFile, body: list[ast.stmt]) -> Iterator[_Function]:
+    """Yield what pytest would collect, not fixtures or methods of ordinary classes."""
+
+    for item in body:
+        if isinstance(item, _Function) and item.name.startswith("test_"):
+            if not any(_is_fixture(file, decorator) for decorator in item.decorator_list):
+                yield item
+        elif isinstance(item, ast.ClassDef) and _holds_tests(file, item):
+            yield from _tests(file, item.body)
+
+
+def _is_fixture(file: SourceFile, decorator: ast.expr) -> bool:
+    maker = decorator.func if isinstance(decorator, ast.Call) else decorator
+    return file.name_of(maker) in ("pytest.fixture", "pytest_asyncio.fixture")
+
+
+def _holds_tests(file: SourceFile, kind: ast.ClassDef) -> bool:
+    bases = [file.name_of(base) or "" for base in kind.bases]
+    return kind.name.startswith("Test") or any(base.endswith("TestCase") for base in bases)
 
 
 def _asserting_functions(
-    functions: list[_Function], calls: Mapping[int, frozenset[str]]
+    file: SourceFile, functions: list[_Function], calls: Mapping[int, frozenset[str]]
 ) -> set[int]:
     """Find functions that assert, or that call a function in this file that does."""
 
     asserting = {
         id(function)
         for function in functions
-        if any(isinstance(node, ast.Assert) for node in ast.walk(function))
+        if any(_asserts(file, node) for node in ast.walk(function))
         or any(_asserts_by_name(name) for name in calls[id(function)])
     }
     while True:
@@ -43,6 +65,13 @@ def _asserting_functions(
         if not added:
             return asserting
         asserting |= added
+
+
+def _asserts(file: SourceFile, node: ast.AST) -> bool:
+    if isinstance(node, ast.Raise) and node.exc is not None:
+        raised = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+        return file.name_of(raised) == "AssertionError"
+    return isinstance(node, ast.Assert)
 
 
 def _called_names(file: SourceFile, function: _Function) -> frozenset[str]:
@@ -59,20 +88,27 @@ def _called(file: SourceFile, call: ast.Call) -> str | None:
 
 
 def _asserts_by_name(name: str) -> bool:
-    return name in _ASSERTING_CALLS or name.rpartition(".")[2].lstrip("_").startswith("assert")
+    last = name.rpartition(".")[2]
+    return name in _ASSERTING_CALLS or name == "self.fail" or last.lstrip("_").startswith("assert")
 
 
 RULE = FileRule(
     why="A test with no assertion passes even when the behavior is wrong.",
     instead="Assert the exact outcome. A helper that asserts counts: name it assert_... if it "
     "is in another file.",
-    bad=("def test_save() -> None:\n    save(run)\n",),
+    bad=(
+        "def test_save() -> None:\n    save(run)\n",
+        "class TestSave:\n    def test_new_run(self) -> None:\n        save(run)\n",
+    ),
     good=(
         "def test_save() -> None:\n    assert save(run) == SAVED\n",
         "from playwright.sync_api import expect\n\n\n"
         "def test_page(page: Page) -> None:\n    expect(page).to_have_title('Runs')\n",
         "def test_save() -> None:\n    _saves(run)\n\n\n"
         "def _saves(run: Run) -> None:\n    assert save(run) == SAVED\n",
+        "import pytest\n\n\n@pytest.fixture\ndef test_client() -> Client:\n    return Client()\n",
+        "class FakeServer:\n    def test_connection(self) -> bool:\n        return True\n",
+        "def test_wait() -> None:\n    if not wait():\n        raise AssertionError('late')\n",
     ),
     check=_check,
 )

@@ -19,7 +19,9 @@ def _has_positions(file: SourceFile, node: ast.AST) -> bool:
         return False
     if file.name_of(node.value) not in ("tuple", "typing.Tuple"):
         return False
-    last = node.slice.elts[-1] if node.slice.elts else None
+    if not node.slice.elts:
+        return False  # `tuple[()]` is the empty tuple.
+    last = node.slice.elts[-1]
     return not (isinstance(last, ast.Constant) and last.value is ...)
 
 

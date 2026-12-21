@@ -73,7 +73,7 @@ def _settings(path: Path) -> Mapping[str, _Toml]:
         document: Mapping[str, _Toml] = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise SetupError(f"{path} does not exist; run netrules from the project root") from None
-    except tomllib.TOMLDecodeError as error:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise SetupError(f"{path} is not valid TOML: {error}") from None
     settings = _table(document.get("tool", {})).get("netrules")
     if settings is None:

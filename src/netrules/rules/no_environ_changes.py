@@ -10,9 +10,10 @@ _CHANGING_CALLS = frozenset(
 
 
 def _check(file: SourceFile) -> Iterable[ast.expr]:
-    for item in file.nodes(ast.Subscript):
-        if not isinstance(item.ctx, ast.Load) and file.name_of(item.value) == "os.environ":
-            yield item
+    for target in file.nodes(ast.Attribute, ast.Subscript):
+        changed = target.value if isinstance(target, ast.Subscript) else target
+        if not isinstance(target.ctx, ast.Load) and file.name_of(changed) == "os.environ":
+            yield target
     for call in file.nodes(ast.Call):
         if file.name_of(call.func) in _CHANGING_CALLS:
             yield call
@@ -24,6 +25,7 @@ RULE = FileRule(
     bad=(
         'import os\n\nos.environ["MODE"] = "test"\n',
         'import os\n\nos.environ.pop("MODE", None)\n',
+        'import os\n\nos.environ |= {"MODE": "test"}\n',
     ),
     good=(
         'def test_mode(monkeypatch) -> None:\n    monkeypatch.setenv("MODE", "test")\n',
