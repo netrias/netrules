@@ -76,6 +76,7 @@ RULE = FileRule(
     good=(
         'logger.info("signing in as %s", user_name)\n',
         'logger.info("password set: %s", password is not None)\n',
+        'logger.info("password set: %s", not password)\n',
         'logger.info("password %s", "set" if password else "missing")\n',
     ),
     check=_check,

@@ -22,6 +22,8 @@ RULE = FileRule(
     good=(
         "import time\n\nwhile not server.ready():\n"
         "    assert time.monotonic() < deadline\n    time.sleep(0.01)\n",
+        "import time\n\nfor _ in range(50):\n    if server.ready():\n        break\n"
+        "    time.sleep(0.01)\n",
     ),
     check=_check,
 )

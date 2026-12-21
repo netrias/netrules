@@ -135,10 +135,12 @@ def test_fail_wins_when_two_blocks_apply_the_same_rule(tmp_path: Path) -> None:
     [
         _CAST.replace("1)\n", "1)  # allow[no-cast]: the library ships no types\n"),
         _CAST.replace("name =", "# allow[no-cast]: the library ships\n# no types\nname ="),
-        _CAST.replace("(str, 1)", "(\n    str, 1\n)  # allow[no-cast]: the library ships no types"),
+        _CAST.replace(
+            "(str, 1)", "(str, a).b(\n    1\n)  # allow[no-cast]: the library ships no types"
+        ),
         _CAST.replace("1)\n", "1)  # noqa: S1  # allow[no-cast]: the library ships no types\n"),
     ],
-    ids=["same line", "line above", "last line, where a formatter moves it", "after a marker"],
+    ids=["same line", "line above", "end of statement", "after a marker"],
 )
 def test_an_allow_comment_with_a_reason_accepts_the_finding(tmp_path: Path, text: str) -> None:
     # Given a cast with an exception that says why
@@ -148,6 +150,44 @@ def test_an_allow_comment_with_a_reason_accepts_the_finding(tmp_path: Path, text
     outcome = _netrules(tmp_path, "check")
 
     # Then nothing is reported
+    assert outcome == _Outcome(0, "1 files checked: 0 to fix, 0 to review.\n", "")
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("x = cast(\n    A,\n    cast(B, y),  # allow[no-cast]: only this one\n)\n", 3),
+        ("if cast(A, y):\n    save()  # allow[no-cast]: only the body\n", 3),
+    ],
+    ids=["inside a statement", "inside a body"],
+)
+def test_an_allow_comment_does_not_reach_outside_its_own_lines(
+    tmp_path: Path, text: str, line: int
+) -> None:
+    # Given a cast outside the lines that an exception covers
+    _write(tmp_path, _NO_CAST, {"src/app.py": f"from typing import cast\n\n{text}"})
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then that cast is still reported
+    casts = [found for found in _findings(outcome) if found.endswith(_CAST_FINDING)]
+    assert [found.split(":")[1] for found in casts] == [str(line)]
+
+
+def test_an_allow_comment_covers_a_wrapped_and_decorated_function_header(tmp_path: Path) -> None:
+    # Given two functions that break a rule, with the exception in either place that covers them
+    header = "@cached\ndef save{number}(\n    *rows,\n):{end}\n    ...\n"
+    comment = "# allow[no-varargs]: rows read best this way"
+    text = f"{comment}\n{header.format(number=1, end='')}" + header.format(
+        number=2, end=f"  {comment}"
+    )
+    _write(tmp_path, _NO_CAST.replace("no-cast", "no-varargs"), {"src/app.py": text})
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then both are accepted
     assert outcome == _Outcome(0, "1 files checked: 0 to fix, 0 to review.\n", "")
 
 
@@ -188,9 +228,10 @@ def test_an_allow_comment_with_a_misspelled_rule_says_so(tmp_path: Path) -> None
     assert _findings(outcome) == ["src/app.py:1:11 allow-comment: Unknown rule: no-cats"]
 
 
-def test_an_allow_comment_without_a_reason_allows_nothing(tmp_path: Path) -> None:
+@pytest.mark.parametrize("comment", ["# allow[no-cast]", "# allow[no-cast] a missing colon"])
+def test_an_allow_comment_without_a_reason_allows_nothing(tmp_path: Path, comment: str) -> None:
     # Given a cast with an exception that gives no reason
-    text = _CAST.replace("1)\n", "1)  # allow[no-cast]\n")
+    text = _CAST.replace("1)\n", f"1)  {comment}\n")
     _write(tmp_path, _NO_CAST, {"src/app.py": text})
 
     # When the project is checked
@@ -378,6 +419,11 @@ def test_a_rule_that_disagrees_with_its_examples_fails_its_test(
             "no block applies these custom rules: one-reader",
         ),
         (_NO_CAST.replace("src", "../src"), "`in` must stay inside the project: ../src"),
+        (_NO_CAST.replace("src", "links"), "links/dangling.py cannot be read"),
+        (
+            'custom-rules = "hyphen"\n' + _NO_CAST,
+            "hyphen/my-rule.py must have a name Python can import, such as no_cast.py",
+        ),
         (_NO_CAST.replace("src", "docs"), "a block covers no Python files: in docs"),
         (
             'custom-rules = "shared"\n' + _NO_CAST,
@@ -391,14 +437,17 @@ def test_a_setup_mistake_stops_the_check_with_its_own_status(
 ) -> None:
     # Given a project whose config or source cannot be used
     files = {"src/app.py": "", "rules/one_reader.py": _ONE_READER, "broken.py": "def\n"}
-    files |= {"docs/notes.md": "", "shared/no_cast.py": ""}
+    files |= {"docs/notes.md": "", "shared/no_cast.py": "", "hyphen/my-rule.py": ""}
     _write(tmp_path, config, files)
+    (tmp_path / "links").mkdir()
+    (tmp_path / "links/dangling.py").symlink_to("gone.py")
 
     # When the project is checked
     outcome = _netrules(tmp_path, "check")
 
     # Then the mistake is named, no result is printed, and the status is 2
-    assert outcome.err.startswith(f"netrules: {message}")
+    assert message in outcome.err
+    assert outcome.err.startswith("netrules: ")
     assert (outcome.status, outcome.out) == (2, "")
 
 

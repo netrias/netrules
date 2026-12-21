@@ -1,6 +1,5 @@
 """Run a project's rules over its files."""
 
-import ast
 import os
 import tokenize
 from collections import defaultdict
@@ -42,11 +41,7 @@ class _Hit:
     path: PurePosixPath
     rule: RuleName
     line: int
-    last_line: int
     column: int
-
-    def is_on(self, line: int) -> bool:
-        return self.line <= line <= self.last_line
 
 
 @dataclass(frozen=True)
@@ -63,7 +58,7 @@ class _Result:
 
 @dataclass(frozen=True)
 class _FileRule:
-    """One rule in one file, to look up its hits and its allowed lines."""
+    """One rule in one file, to look up its hits and its exceptions."""
 
     path: PurePosixPath
     rule: RuleName
@@ -182,19 +177,7 @@ def _parse(root: Path, path: PurePosixPath) -> SourceFile:
 
 
 def _hit(path: PurePosixPath, rule: RuleName, at: Located) -> _Hit:
-    return _Hit(path, rule, at.lineno, _last_line(at), at.col_offset + 1)
-
-
-def _last_line(at: Located) -> int:
-    """Return the last line of a node, or of its header if it has a body."""
-
-    match at:
-        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.ExceptHandler():
-            return max(at.lineno, at.body[0].lineno - 1)
-        case ast.expr() | ast.stmt():
-            return at.end_lineno or at.lineno
-        case _:
-            return at.lineno
+    return _Hit(path, rule, at.lineno, at.col_offset + 1)
 
 
 def _not_allowed(
@@ -203,13 +186,13 @@ def _not_allowed(
     hits: Iterable[_Hit],
     comments: Iterable[_FileAllow],
 ) -> Iterator[Finding]:
-    allowed_lines: defaultdict[_FileRule, list[int]] = defaultdict(list)
+    allowed: defaultdict[_FileRule, list[Allow]] = defaultdict(list)
     for comment in comments:
         if comment.allow.has_reason:
             for rule in comment.allow.rules:
-                allowed_lines[_FileRule(comment.path, rule)].append(comment.allow.covered_line)
+                allowed[_FileRule(comment.path, rule)].append(comment.allow)
     for hit in hits:
-        if not any(hit.is_on(line) for line in allowed_lines[_FileRule(hit.path, hit.rule)]):
+        if not any(allow.covers(hit.line) for allow in allowed[_FileRule(hit.path, hit.rule)]):
             level = levels[hit.path][hit.rule]
             instead = config.book.rule(hit.rule).instead
             yield Finding(hit.path, hit.line, hit.column, hit.rule, level, instead)
@@ -227,9 +210,7 @@ def _bad_allows(
         unused = [
             rule
             for rule in sorted(allow.rules)
-            if not any(
-                hit.is_on(allow.covered_line) for hit in found[_FileRule(comment.path, rule)]
-            )
+            if not any(allow.covers(hit.line) for hit in found[_FileRule(comment.path, rule)])
         ]
         if unknown:
             message = f"Unknown rule: {', '.join(unknown)}"

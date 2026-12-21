@@ -78,14 +78,15 @@ class SourceFile:
     def references(self) -> Mapping[str, list[ast.expr]]:
         """Every use of a name or dotted name, by its full name. Imports are not uses.
 
-        When the name is called, the use is the whole call.
+        When the name is called, the use is the whole call. A dotted name counts only if the file
+        imports its first part, so `random.choice` on a parameter named `random` does not.
         """
 
         found: defaultdict[str, list[ast.expr]] = defaultdict(list)
         calls = {id(call.func): call for call in self.nodes(ast.Call)}
         for node in self.nodes(ast.Name, ast.Attribute):
             name = self.name_of(node)
-            if name is not None:
+            if name is not None and (isinstance(node, ast.Name) or self._is_imported(node)):
                 found[name].append(calls.get(id(node), node))
         return found
 
@@ -99,6 +100,11 @@ class SourceFile:
             for token in tokenize.generate_tokens(lines)
             if token.type == tokenize.COMMENT
         )
+
+    def _is_imported(self, node: ast.expr) -> bool:
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and node.id in self._imported
 
     @cached_property
     def _nodes_by_type(self) -> Mapping[type[ast.AST], list[ast.AST]]:

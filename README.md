@@ -48,15 +48,17 @@ rule crashes.
 
 ## Make one exception
 
-Put the comment on any line of the reported code, or alone on the line above it. For a decorated
-function, put it between the decorator and `def`.
+Put the comment at the end of the statement, or alone above it:
 
 ```python
 client = cast(S3Client, made)  # allow[no-cast]: boto3 builds its methods at runtime
 ```
 
-The reason is required. One comment can name several rules: `# allow[no-cast, no-sleep]: reason`. When the line no longer breaks the rule, netrules asks you to delete the
-comment.
+- The comment covers its whole statement, so it still works after a formatter wraps the line. For a
+  function, class, or `if`, it covers the lines before the body.
+- On a line in the middle of a statement, it covers only that line.
+- The reason is required. When nothing there breaks the rule, netrules asks you to delete it.
+- One comment can name several rules: `# allow[no-cast, no-sleep]: reason`.
 
 ## Add a rule
 
@@ -101,6 +103,7 @@ trust.
 - Only `.py` files are checked, not `.pyi` files or notebooks.
 - `name_of` follows imports, not assignments. After `c = typing.cast`, it does not know `c`.
 - A relative import keeps its dots, so `uses("app.runs.Run")` does not match `from .runs import Run`.
+- `uses` finds a dotted name only when the file imports its first part.
 
 ## Where things are
 

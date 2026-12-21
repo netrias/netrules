@@ -11,7 +11,7 @@ _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
 def _check(file: SourceFile) -> Iterable[ast.stmt]:
-    tests = [*_tests(file, file.tree.body)]
+    tests = [*_tests(file, file.tree)]
     if not tests:
         return
     functions = [*file.nodes(ast.FunctionDef, ast.AsyncFunctionDef)]
@@ -22,15 +22,16 @@ def _check(file: SourceFile) -> Iterable[ast.stmt]:
             yield test
 
 
-def _tests(file: SourceFile, body: list[ast.stmt]) -> Iterator[_Function]:
-    """Yield what pytest would collect, not fixtures or methods of ordinary classes."""
+def _tests(file: SourceFile, parent: ast.AST) -> Iterator[_Function]:
+    """Yield the test functions, not fixtures, nested functions, or methods of plain classes."""
 
-    for item in body:
-        if isinstance(item, _Function) and item.name.startswith("test_"):
-            if not any(_is_fixture(file, decorator) for decorator in item.decorator_list):
+    for item in ast.iter_child_nodes(parent):
+        if isinstance(item, _Function):
+            fixture = any(_is_fixture(file, decorator) for decorator in item.decorator_list)
+            if item.name.startswith("test_") and not fixture:
                 yield item
-        elif isinstance(item, ast.ClassDef) and _holds_tests(file, item):
-            yield from _tests(file, item.body)
+        elif not isinstance(item, ast.ClassDef) or _may_hold_tests(item):
+            yield from _tests(file, item)
 
 
 def _is_fixture(file: SourceFile, decorator: ast.expr) -> bool:
@@ -38,9 +39,10 @@ def _is_fixture(file: SourceFile, decorator: ast.expr) -> bool:
     return file.name_of(maker) in ("pytest.fixture", "pytest_asyncio.fixture")
 
 
-def _holds_tests(file: SourceFile, kind: ast.ClassDef) -> bool:
-    bases = [file.name_of(base) or "" for base in kind.bases]
-    return kind.name.startswith("Test") or any(base.endswith("TestCase") for base in bases)
+def _may_hold_tests(kind: ast.ClassDef) -> bool:
+    """A base class may be a TestCase from another file, so a class with any base counts."""
+
+    return kind.name.startswith("Test") or bool(kind.bases)
 
 
 def _asserting_functions(
@@ -99,6 +101,8 @@ RULE = FileRule(
     bad=(
         "def test_save() -> None:\n    save(run)\n",
         "class TestSave:\n    def test_new_run(self) -> None:\n        save(run)\n",
+        "class RunTests(AppTestCase):\n    def test_new_run(self) -> None:\n        save(run)\n",
+        "if ON_MAC:\n\n    def test_save() -> None:\n        save(run)\n",
     ),
     good=(
         "def test_save() -> None:\n    assert save(run) == SAVED\n",
