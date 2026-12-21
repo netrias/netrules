@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from netrules.rule import RuleName
-from netrules.source import Comment, SourceFile
+from netrules.source import Comment, Position, SourceFile
 
 _FORM = re.compile(r"#\s*allow\[(?P<rules>[^\]]*)\](?:\s*:\s*(?P<reason>.*?)\s*(?=#\s*allow\[|$))?")
 
@@ -58,16 +58,15 @@ def allows(file: SourceFile) -> Iterator[Allow]:
 
 
 def _covered_lines(comment: Comment, alone: frozenset[int], statements: list[_Lines]) -> _Lines:
+    line = comment.lineno
     if comment.stands_alone:
-        line = comment.lineno
         while line in alone:
             line += 1
-        matches = [statement for statement in statements if statement.first == line]
-    else:
-        line = comment.lineno
-        matches = [statement for statement in statements if statement.last == line]
-    # Several statements can share a line, as in `if ready: start()`. Take the shortest.
-    return min(matches, key=lambda found: found.last - found.first, default=_Lines(line, line))
+        ends = [statement.last for statement in statements if statement.first == line]
+        # Starting at the comment lets it cover a finding about the file as a whole, on line 1.
+        return _Lines(comment.lineno, max(ends, default=line))
+    starts = [statement.first for statement in statements if statement.last == line]
+    return _Lines(min(starts, default=line), line)
 
 
 def _statements(file: SourceFile, alone: frozenset[int]) -> Iterator[_Lines]:
@@ -77,33 +76,52 @@ def _statements(file: SourceFile, alone: frozenset[int]) -> Iterator[_Lines]:
     for node in ast.walk(file.tree):
         if not isinstance(node, ast.stmt | ast.ExceptHandler):
             continue
-        first = _first_line(node)
-        match node:
-            case (
-                ast.FunctionDef()
-                | ast.AsyncFunctionDef()
-                | ast.ClassDef()
-                | ast.If()
-                | ast.For()
-                | ast.AsyncFor()
-                | ast.While()
-                | ast.With()
-                | ast.AsyncWith()
-                | ast.ExceptHandler()
-            ):
-                last = max(node.lineno, _first_line(node.body[0]) - 1)
-                while last > node.lineno and (last in alone or not texts[last - 1].strip()):
-                    last -= 1
-            case _:
-                last = node.end_lineno or node.lineno
-        yield _Lines(first, last)
+        body = _body_start(node)
+        if body is None:
+            yield _Lines(node.lineno, node.end_lineno or node.lineno)
+            continue
+        last = body.lineno
+        before_body = texts[last - 1].encode()[: body.col_offset]
+        if not before_body.strip():
+            last -= 1
+            while last in alone or not texts[last - 1].strip():
+                last -= 1
+        yield _Lines(_start(node).lineno, last)
 
 
-def _first_line(node: ast.stmt | ast.ExceptHandler) -> int:
-    """Return the first line of a statement, which is above `lineno` if it has decorators."""
+def _body_start(node: ast.stmt | ast.ExceptHandler) -> Position | None:
+    match node:
+        case ast.Match():
+            return Position(node.cases[0].pattern.lineno)
+        case (
+            ast.FunctionDef()
+            | ast.AsyncFunctionDef()
+            | ast.ClassDef()
+            | ast.If()
+            | ast.For()
+            | ast.AsyncFor()
+            | ast.While()
+            | ast.With()
+            | ast.AsyncWith()
+            | ast.Try()
+            | ast.TryStar()
+            | ast.ExceptHandler()
+        ):
+            return _start(node.body[0])
+        case _:
+            return None
+
+
+def _start(node: ast.stmt | ast.ExceptHandler) -> Position:
+    """Return where a statement starts: at its first decorator, if it has one."""
 
     match node:
-        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
-            return min([node.lineno, *(decorator.lineno for decorator in node.decorator_list)])
+        case (
+            ast.FunctionDef(decorator_list=[first, *_])
+            | ast.AsyncFunctionDef(decorator_list=[first, *_])
+            | ast.ClassDef(decorator_list=[first, *_])
+        ):
+            # The decorator's position is after its `@`, which is in the statement's own column.
+            return Position(first.lineno, node.col_offset)
         case _:
-            return node.lineno
+            return Position(node.lineno, node.col_offset)

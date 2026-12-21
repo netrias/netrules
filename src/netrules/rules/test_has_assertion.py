@@ -30,6 +30,8 @@ def _tests(file: SourceFile, parent: ast.AST) -> Iterator[_Function]:
             fixture = any(_is_fixture(file, decorator) for decorator in item.decorator_list)
             if item.name.startswith("test_") and not fixture:
                 yield item
+        elif isinstance(item, ast.expr):
+            continue
         elif not isinstance(item, ast.ClassDef) or _may_hold_tests(item):
             yield from _tests(file, item)
 

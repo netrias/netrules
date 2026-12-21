@@ -54,8 +54,8 @@ Put the comment at the end of the statement, or alone above it:
 client = cast(S3Client, made)  # allow[no-cast]: boto3 builds its methods at runtime
 ```
 
-- The comment covers its whole statement, so it still works after a formatter wraps the line. For a
-  function, class, or `if`, it covers the lines before the body.
+- The comment covers its whole statement, so it still works after a formatter wraps the line. If the
+  statement has a body, such as a function or an `if`, it covers only the lines before the body.
 - On a line in the middle of a statement, it covers only that line.
 - The reason is required. When nothing there breaks the rule, netrules asks you to delete it.
 - One comment can name several rules: `# allow[no-cast, no-sleep]: reason`.

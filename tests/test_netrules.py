@@ -175,6 +175,78 @@ def test_an_allow_comment_does_not_reach_outside_its_own_lines(
     assert [found.split(":")[1] for found in casts] == [str(line)]
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "try:\n    {body}\nfinally:\n    pass",
+        "try:\n    {body}\nexcept* E:\n    pass",
+        "match cast(A, y):\n    case _:\n        {body}",
+        "if cast(A, y):\n    {body}",
+        "for a in cast(A, y):\n    {body}",
+        "while cast(A, y):\n    {body}",
+        "with cast(A, y):\n    {body}",
+        "class B(cast(A, y)):\n    {body}",
+        "def f(a=cast(A, y)):\n    {body}",
+        "async def f(a=cast(A, y)):\n    {body}",
+        "async for a in cast(A, y):\n    {body}",
+        "async with cast(A, y):\n    {body}",
+    ],
+)
+def test_an_allow_comment_above_a_statement_does_not_cover_its_body(
+    tmp_path: Path, header: str
+) -> None:
+    # Given an exception above a statement whose body also has a cast
+    text = header.format(body="found = cast(A, z)")
+    comment = "# allow[no-cast]: only the header"
+    _write(tmp_path, _NO_CAST, {"src/app.py": f"from typing import cast\n\n{comment}\n{text}\n"})
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then exactly the body's cast is reported
+    body_line = text[: text.index("found")].count("\n") + 4
+    casts = [found for found in _findings(outcome) if found.endswith(_CAST_FINDING)]
+    assert [found.split(":")[1] for found in casts] == [str(body_line)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "def save(\n    *rows\n) -> (\n    None\n): ...  {comment}\n",
+        "def save(\n    *rows,\n):  {comment}\n\n    # Save them.\n    ...\n",
+    ],
+    ids=["body on the last header line", "comment and blank line before the body"],
+)
+def test_an_allow_comment_covers_a_header_however_its_body_is_placed(
+    tmp_path: Path, text: str
+) -> None:
+    # Given a wrapped function header with the exception on its last line
+    source = text.format(comment="# allow[no-varargs]: rows read best this way")
+    _write(tmp_path, _NO_CAST.replace("no-cast", "no-varargs"), {"src/app.py": source})
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then the function is accepted
+    assert outcome == _Outcome(0, "1 files checked: 0 to fix, 0 to review.\n", "")
+
+
+@pytest.mark.parametrize("below", ["", '"""Doc."""\n'], ids=["only the comment", "code below"])
+def test_an_allow_comment_on_line_one_covers_a_finding_about_the_whole_file(
+    tmp_path: Path, below: str
+) -> None:
+    # Given an orphan file whose first line says why it stays
+    config = 'custom-rules = "rules"\n' + _NO_CAST.replace("no-cast", "no-orphans")
+    text = f"# allow[no-orphans]: the installer runs it\n{below}"
+    _write(tmp_path, config, {"rules/no_orphans.py": _NO_ORPHANS, "src/lost.py": text})
+
+    # When the project is checked
+    outcome = _netrules(tmp_path, "check")
+
+    # Then the orphan is accepted
+    assert outcome == _Outcome(0, "1 files checked: 0 to fix, 0 to review.\n", "")
+
+
 def test_an_allow_comment_covers_a_wrapped_and_decorated_function_header(tmp_path: Path) -> None:
     # Given two functions that break a rule, with the exception in either place that covers them
     header = "@cached\ndef save{number}(\n    *rows,\n):{end}\n    ...\n"

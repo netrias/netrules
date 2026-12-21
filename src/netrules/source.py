@@ -139,9 +139,12 @@ class Project:
 def walk_scope(node: ast.AST) -> Iterator[ast.AST]:
     """Yield the nodes under `node`, without entering a nested function or class."""
 
-    for child in ast.iter_child_nodes(node):
+    # A list, not recursion, so a very long expression cannot reach Python's recursion limit.
+    waiting = [*ast.iter_child_nodes(node)]
+    while waiting:
+        child = waiting.pop()
         yield child
         if not isinstance(
             child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
         ):
-            yield from walk_scope(child)
+            waiting.extend(ast.iter_child_nodes(child))
