@@ -1,0 +1,76 @@
+[build-system]
+requires = ["hatchling==1.30.1"]
+build-backend = "hatchling.build"
+
+[project]
+name = "netrules"
+version = "0.1.0"
+description = "A small, fast Python checker for our own engineering rules."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+netrules = "netrules.cli:main"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.31.4",
+    "pytest>=8.4.1",
+    "ruff>=0.12.0",
+]
+
+[tool.uv]
+# Security: require Python packages to be at least 7 days old before resolution.
+exclude-newer = "7 days"
+
+[tool.pytest.ini_options]
+addopts = ["--strict-config", "--strict-markers"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "C901", "E", "F", "I", "N", "RUF100", "UP", "W"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 7
+
+[tool.basedpyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+
+# netrules checks itself.
+[[tool.netrules.apply]]
+in = ["src", "tests"]
+rules = [
+    "call-has-timeout",
+    "dataclass-is-frozen",
+    "frozen-mutable-field",
+    "no-bare-star",
+    "no-cast",
+    "no-clock-or-random",
+    "no-commit-or-rollback",
+    "no-default-getattr",
+    "no-environ-changes",
+    "no-environment-reads",
+    "no-hasattr",
+    "no-import-path-changes",
+    "no-positional-tuple",
+    "no-secret-logging",
+    "no-silent-loop",
+    "no-sleep",
+    "no-type-checking-imports",
+    "no-untyped-json-access",
+    "no-varargs",
+    "no-wall-clock-durations",
+    "suppression-has-reason",
+    "type-guard-checks-value",
+]
+
+[[tool.netrules.apply]]
+in = ["tests"]
+rules = ["skip-has-reason", "test-has-assertion"]
